@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI写作助手</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background-color: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        .mode-selector {
+            margin-bottom: 20px;
+        }
+        .mode-selector select {
+            padding: 8px;
+            font-size: 16px;
+            width: 100%;
+        }
+        .input-section {
+            margin-bottom: 20px;
+        }
+        .input-section textarea {
+            width: 100%;
+            height: 150px;
+            padding: 10px;
+            font-size: 16px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            resize: vertical;
+        }
+        .template-section {
+            margin-bottom: 20px;
+        }
+        .template-section select {
+            padding: 8px;
+            font-size: 16px;
+            width: 100%;
+        }
+        .button-section {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .primary {
+            background-color: #007bff;
+            color: white;
+        }
+        .secondary {
+            background-color: #6c757d;
+            color: white;
+        }
+        .output-section {
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            padding: 15px;
+            min-height: 200px;
+            background-color: #fafafa;
+        }
+        .output-content {
+            white-space: pre-wrap;
+            font-family: monospace;
+            line-height: 1.5;
+        }
+        .history-section {
+            margin-top: 30px;
+        }
+        .history-item {
+            border: 1px solid #eee;
+            padding: 10px;
+            margin-bottom: 10px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .history-item:hover {
+            background-color: #f0f0f0;
+        }
+        .status {
+            margin-top: 10px;
+            font-style: italic;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>AI写作助手</h1>
+        
+        <div class="mode-selector">
+            <label for="mode">写作模式：</label>
+            <select id="mode">
+                <option value="paper">论文写作</option>
+                <option value="code">代码编写</option>
+                <option value="marketing">营销文案</option>
+            </select>
+        </div>
+        
+        <div class="template-section">
+            <label for="template">选择模板（可选）：</label>
+            <select id="template">
+                <option value="">无模板</option>
+            </select>
+        </div>
+        
+        <div class="input-section">
+            <label for="input">输入内容：</label>
+            <textarea id="input" placeholder="请输入您的写作需求..."></textarea>
+        </div>
+        
+        <div class="button-section">
+            <button class="primary" onclick="startWriting()">开始写作</button>
+            <button class="secondary" onclick="exportContent()">导出内容</button>
+        </div>
+        
+        <div class="output-section">
+            <div id="output" class="output-content">输出内容将在这里显示...</div>
+        </div>
+        
+        <div id="status" class="status"></div>
+        
+        <div class="history-section">
+            <h3>历史记录</h3>
+            <div id="history"></div>
+        </div>
+    </div>
+
+    <script>
+        let ws;
+        let outputElement = document.getElementById('output');
+        let statusElement = document.getElementById('status');
+        let historyElement = document.getElementById('history');
+        let templateSelect = document.getElementById('template');
+        
+        // Load templates
+        fetch('/templates')
+            .then(response => response.json())
+            .then(data => {
+                data.forEach(template => {
+                    const option = document.createElement('option');
+                    option.value = template.id;
+                    option.textContent = template.name;
+                    templateSelect.appendChild(option);
+                });
+            });
+        
+        // Load history
+        loadHistory();
+        
+        function loadHistory() {
+            fetch('/history')
+                .then(response => response.json())
+                .then(data => {
+                    historyElement.innerHTML = '';
+                    data.forEach((item, index) => {
+                        const div = document.createElement('div');
+                        div.className = 'history-item';
+                        div.textContent = `[${item.mode}] ${item.input.substring(0, 50)}...`;
+                        div.onclick = () => loadHistoryItem(item);
+                        historyElement.appendChild(div);
+                    });
+                });
+        }
+        
+        function loadHistoryItem(item) {
+            document.getElementById('mode').value = item.mode;
+            document.getElementById('input').value = item.input;
+            if (item.template_id) {
+                templateSelect.value = item.template_id;
+            }
+        }
+        
+        function startWriting() {
+            const mode = document.getElementById('mode').value;
+            const input = document.getElementById('input').value;
+            const templateId = templateSelect.value;
+            
+            if (!input.trim()) {
+                alert('请输入内容');
+                return;
+            }
+            
+            outputElement.textContent = '';
+            statusElement.textContent = '正在连接...';
+            
+            // Connect to WebSocket
+            ws = new WebSocket(`ws://${window.location.host}/ws/write`);
+            
+            ws.onopen = function() {
+                statusElement.textContent = '连接成功，正在生成...';
+                ws.send(JSON.stringify({
+                    mode: mode,
+                    input: input,
+                    template_id: templateId || null
+                }));
+            };
+            
+            ws.onmessage = function(event) {
+                const data = JSON.parse(event.data);
+                if (data.type === 'chunk') {
+                    outputElement.textContent += data.content;
+                    // Auto scroll to bottom
+                    outputElement.scrollTop = outputElement.scrollHeight;
+                } else if (data.type === 'done') {
+                    statusElement.textContent = '生成完成';
+                    ws.close();
+                    loadHistory();
+                } else if (data.type === 'error') {
+                    statusElement.textContent = '错误: ' + data.content;
+                    ws.close();
+                }
+            };
+            
+            ws.onerror = function(error) {
+                statusElement.textContent = '连接错误: ' + error;
+            };
+            
+            ws.onclose = function() {
+                statusElement.textContent += ' (连接已关闭)';
+            };
+        }
+        
+        function exportContent() {
+            const content = outputElement.textContent;
+            if (!content || content === '输出内容将在这里显示...') {
+                alert('没有内容可导出');
+                return;
+            }
+            
+            const blob = new Blob([content], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `写作助手_${new Date().toISOString().slice(0,10)}.txt`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+    </script>
+</body>
+</html>
